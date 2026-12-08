@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="format-detection" content="telephone=no">
+  <title>Финансы и доставка</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Загрузка -->
+  <div class="loader" id="loader">
+    <div class="spinner"></div>
+    <div class="hint">Загрузка данных…</div>
+  </div>
+
+  <main class="app" id="app" hidden>
+
+    <!-- ================= ВКЛАДКА 1: ФИНАНСЫ ================= -->
+    <section class="tab active" id="tab-finance">
+
+      <div class="stats">
+        <div class="stat stat-wide">
+          <div class="stat-label">Общий баланс</div>
+          <div class="stat-value" id="st-balance">0,00</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Доходы · <span class="js-month"></span></div>
+          <div class="stat-value amount-income" id="st-income">0,00</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Расходы · <span class="js-month"></span></div>
+          <div class="stat-value amount-expense" id="st-expense">0,00</div>
+        </div>
+      </div>
+
+      <!-- Быстрый ввод -->
+      <div class="card">
+        <div class="card-title">⚡ Быстрый ввод</div>
+        <form class="quick" id="quick-form" autocomplete="off">
+          <input id="quick-input" type="text" placeholder="кофе 5.5  ·  подарок +100" enterkeyhint="done">
+          <button type="submit" class="btn btn-icon" aria-label="Добавить">＋</button>
+        </form>
+        <div class="quick-preview hint" id="quick-preview"></div>
+      </div>
+
+      <!-- Форма операции -->
+      <div class="card">
+        <div class="card-title">Новая операция</div>
+        <form id="tx-form" autocomplete="off">
+          <div class="segmented" id="tx-type">
+            <button type="button" class="seg active" data-action="tx-type" data-type="expense">Расход</button>
+            <button type="button" class="seg" data-action="tx-type" data-type="income">Доход</button>
+          </div>
+
+          <label class="field">
+            <span>Сумма, <span class="js-cur"></span></span>
+            <input id="tx-amount" type="text" inputmode="decimal" placeholder="0.00">
+          </label>
+
+          <div class="field">
+            <span>Категория</span>
+            <div class="cats" id="tx-cats"></div>
+          </div>
+
+          <div class="custom-cat" id="custom-cat" hidden>
+            <input id="custom-cat-emoji" class="emoji-input" maxlength="8" placeholder="🏷️">
+            <input id="custom-cat-name" maxlength="20" placeholder="Своя категория">
+            <button type="button" class="btn btn-primary btn-small" data-action="add-custom-cat">OK</button>
+          </div>
+
+          <label class="field">
+            <span>Дата</span>
+            <input id="tx-date" type="date">
+          </label>
+
+          <label class="field">
+            <span>Комментарий</span>
+            <input id="tx-note" type="text" maxlength="120" placeholder="Необязательно">
+          </label>
+
+          <button type="submit" class="btn btn-primary btn-block">Добавить операцию</button>
+        </form>
+      </div>
+
+      <!-- Сводка по категориям -->
+      <div class="card">
+        <div class="card-title">Расходы по категориям · <span class="js-month"></span></div>
+        <div id="cat-summary"></div>
+      </div>
+
+      <!-- История -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">История операций</div>
+          <button type="button" class="btn btn-small btn-ghost" data-action="export-csv">⬇ CSV</button>
+        </div>
+        <div class="chips" id="tx-filter">
+          <button type="button" class="chip active" data-action="tx-filter" data-filter="all">Все</button>
+          <button type="button" class="chip" data-action="tx-filter" data-filter="income">Доходы</button>
+          <button type="button" class="chip" data-action="tx-filter" data-filter="expense">Расходы</button>
+          <button type="button" class="chip" data-action="tx-filter" data-filter="month">За месяц</button>
+        </div>
+        <div class="list" id="tx-list"></div>
+        <button type="button" class="btn btn-ghost btn-block" id="tx-more" data-action="tx-more" hidden>Показать ещё</button>
+      </div>
+    </section>
+
+    <!-- ================= ВКЛАДКА 2: ДОСТАВКА ================= -->
+    <section class="tab" id="tab-delivery">
+
+      <div class="card">
+        <div class="card-title">🛵 Расчёт смены</div>
+        <form id="shift-form" autocomplete="off">
+          <label class="field">
+            <span>Грязный доход за смену, <span class="js-cur"></span></span>
+            <input id="sh-gross" type="text" inputmode="decimal" placeholder="Сколько начислил сервис">
+          </label>
+
+          <div class="row2">
+            <label class="field">
+              <span>Пробег, км</span>
+              <input id="sh-km" type="text" inputmode="decimal" placeholder="0">
+            </label>
+            <label class="field">
+              <span>Расход, л/100 км</span>
+              <input id="sh-cons" type="text" inputmode="decimal" placeholder="напр. 7.5">
+            </label>
+          </div>
+
+          <div class="row2">
+            <label class="field">
+              <span>Начало смены</span>
+              <input id="sh-start" type="time">
+            </label>
+            <label class="field">
+              <span>Конец смены</span>
+              <input id="sh-end" type="time">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Дата смены</span>
+            <input id="sh-date" type="date">
+          </label>
+
+          <div class="shift-hint hint" id="sh-hint"></div>
+
+          <button type="submit" class="btn btn-primary btn-block">Рассчитать и сохранить</button>
+        </form>
+      </div>
+
+      <div id="shift-result"></div>
+
+      <div class="card">
+        <div class="card-title">Итоги · <span class="js-month"></span></div>
+        <div id="shift-totals"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">История смен</div>
+        <div class="list" id="shift-list"></div>
+      </div>
+    </section>
+
+    <!-- ================= ВКЛАДКА 3: НАСТРОЙКИ ================= -->
+    <section class="tab" id="tab-settings">
+
+      <div class="card">
+        <div class="card-title">⚙️ Параметры</div>
+        <label class="field">
+          <span>Валюта</span>
+          <input id="set-currency" type="text" maxlength="5" placeholder="BYN" autocapitalize="characters">
+        </label>
+        <label class="field">
+          <span>Цена 1 литра топлива, <span class="js-cur"></span></span>
+          <input id="set-fuel" type="text" inputmode="decimal" placeholder="2.46">
+        </label>
+        <label class="field">
+          <span>Порог «хорошей» ставки, <span class="js-cur"></span>/час</span>
+          <input id="set-rate" type="text" inputmode="decimal" placeholder="12">
+        </label>
+        <div class="hint settings-note">
+          Оценка смены по чистой ставке в час: ≥ порога — <b>отличная</b>, ≥ 70% порога — <b>нормальная</b>, ниже — <b>низкая</b>.
+          Новая цена топлива применяется к новым сменам — старые отчёты не пересчитываются.
+        </div>
+        <button type="button" class="btn btn-primary btn-block" data-action="save-settings">Сохранить</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Свои категории</div>
+        <div class="list" id="custom-cats-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Данные</div>
+        <button type="button" class="btn btn-block" data-action="export-json">📦 Экспорт всех данных (JSON бэкап)</button>
+        <button type="button" class="btn btn-block" data-action="import-json">📥 Импорт из JSON</button>
+        <button type="button" class="btn btn-danger btn-block" data-action="clear-all">🗑 Очистить все данные</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+        <div class="hint storage-info" id="storage-info"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Нижнее меню -->
+  <nav class="tabbar" id="tabbar">
+    <button type="button" class="tab-btn active" data-action="tab" data-tab="finance">
+      <span class="ti">💰</span><span>Финансы</span>
+    </button>
+    <button type="button" class="tab-btn" data-action="tab" data-tab="delivery">
+      <span class="ti">🛵</span><span>Доставка</span>
+    </button>
+    <button type="button" class="tab-btn" data-action="tab" data-tab="settings">
+      <span class="ti">⚙️</span><span>Настройки</span>
+    </button>
+  </nav>
+
+  <!-- Нижняя шторка (отчёты, экспорт, импорт) -->
+  <div class="sheet-backdrop" id="sheet-backdrop" data-action="close-sheet"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-head">
+      <div class="sheet-title" id="sheet-title"></div>
+      <button type="button" class="icon-btn" data-action="close-sheet" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
