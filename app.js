@@ -1,26 +1,38 @@
 'use strict';
 
 /* =========================================================
-   Финансы + Доставка — Telegram Mini App (Vanilla JS)
+   Финансы + Доставка + Авто — Telegram Mini App (Vanilla JS)
    ========================================================= */
 
-/* ---------- 1. Конфигурация (можно менять прямо здесь) ---------- */
+/* ---------- 1. Конфигурация ---------- */
 const CONFIG = {
   DEFAULT_CURRENCY: 'BYN',
-  DEFAULT_FUEL_PRICE: 2.46,   // цена 1 литра топлива по умолчанию
-  DEFAULT_GOOD_RATE: 12,      // порог «хорошей» чистой ставки в час
-  TAX_RATE: 0.13,             // налог 13%
-  NORMAL_RATE_FACTOR: 0.7,    // ≥ 70% порога — «нормальная» смена
-  CHUNK_LIMIT: 3900,          // макс. байт на один ключ (лимит CloudStorage — 4096)
-  LOCAL_PREFIX: 'fd_',        // префикс ключей в localStorage
-  PAGE_SIZE: 50,              // записей истории на «страницу»
+  DEFAULT_FUEL_PRICE: 2.46,
+  DEFAULT_GOOD_RATE: 12,
+  TAX_RATE: 0.13,
+  NORMAL_RATE_FACTOR: 0.7,
+  CHUNK_LIMIT: 3900,
+  LOCAL_PREFIX: 'fd_',
+  PAGE_SIZE: 50,
   MAX_CUSTOM_CATS: 30,
 };
+
+const CAR_COLORS = [
+  { name: 'Черный', hex: '#1e293b' },
+  { name: 'Белый', hex: '#f8fafc' },
+  { name: 'Серебристый', hex: '#cbd5e1' },
+  { name: 'Серый', hex: '#64748b' },
+  { name: 'Синий', hex: '#2563eb' },
+  { name: 'Красный', hex: '#dc2626' },
+  { name: 'Зеленый', hex: '#059669' },
+  { name: 'Бежевый', hex: '#d6d3d1' },
+];
 
 const DEFAULT_CATEGORIES = [
   { name: 'Еда', emoji: '🍔' },
   { name: 'Транспорт', emoji: '🚌' },
   { name: 'Топливо', emoji: '⛽' },
+  { name: 'Авто / ТО', emoji: '🔧' },
   { name: 'Жилье', emoji: '🏠' },
   { name: 'Связь', emoji: '📱' },
   { name: 'Здоровье', emoji: '💊' },
@@ -31,19 +43,17 @@ const DEFAULT_CATEGORIES = [
   { name: 'Прочее', emoji: '📦' },
 ];
 
-// Выплата за неделю пн–вс приходит в чт–пт СЛЕДУЮЩЕЙ недели.
-// Смещение от понедельника следующей недели: 0 = пн … 3 = чт, 4 = пт
 const PAYOUT = { FIRST_DAY: 3, LAST_DAY: 4 };
 
-// Ключевые слова для быстрого ввода (сравнение по началу слова)
 const CATEGORY_KEYWORDS = {
   'Зарплата': ['зарплат', 'зп', 'аванс', 'преми', 'оклад'],
   'Кредит': ['кредит', 'рассрочк', 'займ', 'заем', 'заём', 'долг', 'платеж', 'платёж'],
   'Еда': ['кофе', 'кафе', 'еда', 'обед', 'ужин', 'завтрак', 'перекус', 'продукт', 'магазин', 'супермаркет',
     'ресторан', 'пицц', 'шаурм', 'бургер', 'суши', 'хлеб', 'молок', 'чай', 'булк', 'евроопт', 'гиппо',
     'соседи', 'санта', 'корона', 'макдон', 'kfc', 'вкусно', 'столов', 'фрукт', 'овощ', 'мяс'],
+  'Авто / ТО': ['масло', 'фильтр', 'то', 'сервис', 'сто', 'шиномонтаж', 'ремонт', 'запчаст', 'колодк', 'свеч', 'антифриз', 'грм'],
   'Транспорт': ['такси', 'метро', 'автобус', 'троллейбус', 'трамвай', 'маршрутк', 'проезд', 'транспорт',
-    'билет', 'парковк', 'мойк', 'автомойк', 'шиномонтаж', 'ремонт', 'запчаст', 'поезд', 'электричк', 'каршер'],
+    'билет', 'парковк', 'мойк', 'автомойк', 'поезд', 'электричк', 'каршер'],
   'Топливо': ['бензин', 'топлив', 'заправк', 'азс', 'дизел', 'солярк', 'аи-', 'белоруснефть', 'лукойл', 'газпромнефть'],
   'Жилье': ['аренд', 'квартир', 'коммунал', 'жкх', 'жку', 'свет', 'электричеств', 'отоплен', 'жиль', 'ипотек'],
   'Связь': ['связь', 'телефон', 'мобил', 'интернет', 'а1', 'a1', 'мтс', 'mts', 'life', 'лайф', 'сотов'],
@@ -53,7 +63,6 @@ const CATEGORY_KEYWORDS = {
   'Доставка': ['доставк', 'смен', 'курьер', 'яндекс', 'wolt', 'чаевые'],
 };
 
-// Слова, означающие доход даже без знака «+»
 const INCOME_WORDS = ['зарплат', 'зп', 'аванс', 'преми', 'доход', 'кэшбэк', 'кешбэк', 'кешбек', 'возврат'];
 
 /* ---------- 2. Telegram WebApp ---------- */
@@ -75,7 +84,7 @@ function hapticNotify(type) {
 function tgConfirm(message) {
   return new Promise((resolve) => {
     if (tgVersion('6.2')) {
-      try { tg.showConfirm(message, (ok) => resolve(!!ok)); return; } catch (e) { /* фолбэк ниже */ }
+      try { tg.showConfirm(message, (ok) => resolve(!!ok)); return; } catch (e) { /* фолбэк */ }
     }
     resolve(window.confirm(message));
   });
@@ -84,18 +93,17 @@ function tgConfirm(message) {
 function tgAlert(message) {
   return new Promise((resolve) => {
     if (tgVersion('6.2')) {
-      try { tg.showAlert(message, () => resolve()); return; } catch (e) { /* фолбэк ниже */ }
+      try { tg.showAlert(message, () => resolve()); return; } catch (e) { /* фолбэк */ }
     }
     window.alert(message);
     resolve();
   });
 }
 
-/** Попап с несколькими кнопками. fallback() вызывается вне Telegram и должен вернуть id кнопки. */
 function tgPopup(params, fallback) {
   return new Promise((resolve) => {
     if (tgVersion('6.2')) {
-      try { tg.showPopup(params, (id) => resolve(id || null)); return; } catch (e) { /* фолбэк ниже */ }
+      try { tg.showPopup(params, (id) => resolve(id || null)); return; } catch (e) { /* фолбэк */ }
     }
     resolve(fallback());
   });
@@ -119,6 +127,7 @@ function parseNum(v) {
 
 const NF2 = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const NFX = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+const NF0 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 
 const cur = () => state.settings.currency || CONFIG.DEFAULT_CURRENCY;
 
@@ -128,6 +137,7 @@ function money(n, opts = {}) {
   return `${prefix}${NF2.format(Math.abs(v))} ${cur()}`;
 }
 const num = (n) => NFX.format(round2(n));
+const kmFmt = (n) => NF0.format(Math.round(Number(n) || 0));
 
 const toISODate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const todayISO = () => toISODate(new Date());
@@ -141,6 +151,7 @@ function parseISO(iso) {
 }
 
 function humanDate(iso) {
+  if (!isISODate(iso)) return iso || '';
   if (iso === todayISO()) return 'Сегодня';
   const y = new Date(); y.setDate(y.getDate() - 1);
   if (iso === toISODate(y)) return 'Вчера';
@@ -157,7 +168,6 @@ function timeToMin(t) {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
-/** Длительность смены в минутах с учётом перехода через полночь (18:00 → 02:00 = 480). */
 function shiftMinutes(start, end) {
   const a = timeToMin(start);
   const b = timeToMin(end);
@@ -179,17 +189,35 @@ function defaultSettings() {
     currency: CONFIG.DEFAULT_CURRENCY,
     fuelPrice: CONFIG.DEFAULT_FUEL_PRICE,
     goodRate: CONFIG.DEFAULT_GOOD_RATE,
-    consumption: null,     // последний введённый расход л/100 км
+    consumption: null,
     lastStart: '',
     lastEnd: '',
     customCats: [],
   };
 }
 
+function defaultCar() {
+  return {
+    brand: '',
+    model: '',
+    gen: '',
+    year: '',
+    engine: '',
+    color: '#64748b',
+    odometer: 0,
+    autoAddShiftKm: true,
+    lastServiceOdo: 0,
+    lastServiceDate: todayISO(),
+    serviceInterval: 8000,
+    logs: [], // { id, date, odo, note, cost }
+  };
+}
+
 const state = {
-  tx: [],        // { id, type: 'income'|'expense', amount, cat, date, note, ts, shiftId? }
-  shifts: [],    // { id, date, start, end, gross, km, cons, fuelPrice, taxRate, txId, ts }
+  tx: [],
+  shifts: [],
   settings: defaultSettings(),
+  car: defaultCar(),
   ui: {
     tab: 'finance',
     txType: 'expense',
@@ -198,12 +226,11 @@ const state = {
     txLimit: CONFIG.PAGE_SIZE,
     lastShiftId: null,
     pendingExport: null,
+    selectedCarColor: '#64748b',
   },
 };
 
 /* ---------- 5. Хранилище: CloudStorage + фолбэк localStorage ---------- */
-
-// localStorage может быть недоступен (приватный режим и т.п.) — тогда держим данные в памяти
 const safeLocal = (() => {
   try {
     localStorage.setItem('__t', '1');
@@ -274,15 +301,14 @@ const CloudBackend = {
   getKeys: () => cloudCall('getKeys'),
 };
 
-/** Делит массив на JSON-строки, каждая не больше limit байт. */
 function splitIntoChunks(arr, limit = CONFIG.CHUNK_LIMIT) {
   const enc = new TextEncoder();
   const chunks = [];
   let cur = [];
-  let size = 2; // скобки []
+  let size = 2;
   for (const item of arr) {
     const s = JSON.stringify(item);
-    const len = enc.encode(s).length + 1; // + запятая
+    const len = enc.encode(s).length + 1;
     if (cur.length && size + len > limit) {
       chunks.push(`[${cur.join(',')}]`);
       cur = [];
@@ -295,12 +321,13 @@ function splitIntoChunks(arr, limit = CONFIG.CHUNK_LIMIT) {
   return chunks;
 }
 
-const OUR_KEY_RE = /^(tx|shifts)_(\d+|n)$|^settings$/;
+const OUR_KEY_RE = /^(tx|shifts)_(\d+|n)$|^settings$|^car$/;
 
 const Storage = {
   backend: LocalBackend,
-  lastChunks: {},     // prefix -> массив сохранённых строк (чтобы писать только изменённые чанки)
+  lastChunks: {},
   lastSettings: '',
+  lastCar: '',
   timers: {},
   queue: Promise.resolve(),
 
@@ -318,13 +345,18 @@ const Storage = {
   },
 
   async load() {
-    const head = await this.backend.getItems(['tx_n', 'shifts_n', 'settings']);
+    const head = await this.backend.getItems(['tx_n', 'shifts_n', 'settings', 'car']);
     let settings = defaultSettings();
     if (head.settings) {
       try { settings = sanitizeSettings(JSON.parse(head.settings)); } catch (e) { console.warn(e); }
       this.lastSettings = head.settings;
     }
-    const result = { settings };
+    let car = defaultCar();
+    if (head.car) {
+      try { car = sanitizeCar(JSON.parse(head.car)); } catch (e) { console.warn(e); }
+      this.lastCar = head.car;
+    }
+    const result = { settings, car };
     for (const prefix of ['tx', 'shifts']) {
       const n = parseInt(head[`${prefix}_n`], 10) || 0;
       const keys = Array.from({ length: n }, (_, i) => `${prefix}_${i}`);
@@ -350,7 +382,6 @@ const Storage = {
     return this.queue;
   },
 
-  /** Отложенное сохранение (debounce), kind: 'tx' | 'shifts' | 'settings' */
   save(kind) {
     clearTimeout(this.timers[kind]);
     this.timers[kind] = setTimeout(() => {
@@ -374,6 +405,14 @@ const Storage = {
       if (s !== this.lastSettings) {
         await this.backend.setItem('settings', s);
         this.lastSettings = s;
+      }
+      return;
+    }
+    if (kind === 'car') {
+      const c = JSON.stringify(state.car);
+      if (c !== this.lastCar) {
+        await this.backend.setItem('car', c);
+        this.lastCar = c;
       }
       return;
     }
@@ -405,11 +444,12 @@ const Storage = {
       if (ours.length) await this.backend.removeItems(ours);
       this.lastChunks = {};
       this.lastSettings = '';
+      this.lastCar = '';
     });
   },
 };
 
-/* ---------- 6. Валидация данных (загрузка/импорт) ---------- */
+/* ---------- 6. Валидация данных ---------- */
 function sanitizeSettings(s) {
   const d = defaultSettings();
   if (!s || typeof s !== 'object') return d;
@@ -428,6 +468,36 @@ function sanitizeSettings(s) {
         .filter((c) => c && typeof c.name === 'string' && c.name.trim())
         .slice(0, CONFIG.MAX_CUSTOM_CATS)
         .map((c) => ({ name: c.name.trim().slice(0, 20), emoji: String(c.emoji || '🏷️').slice(0, 8) }))
+      : [],
+  };
+}
+
+function sanitizeCar(c) {
+  const d = defaultCar();
+  if (!c || typeof c !== 'object') return d;
+  const odo = Number(c.odometer);
+  const lastOdo = Number(c.lastServiceOdo);
+  const interval = Number(c.serviceInterval);
+  return {
+    brand: String(c.brand || '').slice(0, 30),
+    model: String(c.model || '').slice(0, 30),
+    gen: String(c.gen || '').slice(0, 30),
+    year: String(c.year || '').slice(0, 10),
+    engine: String(c.engine || '').slice(0, 40),
+    color: /^#[0-9a-fA-F]{6}$/.test(c.color) ? c.color : d.color,
+    odometer: odo >= 0 && Number.isFinite(odo) ? round2(odo) : 0,
+    autoAddShiftKm: c.autoAddShiftKm !== false,
+    lastServiceOdo: lastOdo >= 0 && Number.isFinite(lastOdo) ? round2(lastOdo) : 0,
+    lastServiceDate: isISODate(c.lastServiceDate) ? c.lastServiceDate : d.lastServiceDate,
+    serviceInterval: interval > 0 && Number.isFinite(interval) ? Math.round(interval) : 8000,
+    logs: Array.isArray(c.logs)
+      ? c.logs.slice(0, 100).map((l) => ({
+        id: String(l.id || uid()),
+        date: isISODate(l.date) ? l.date : todayISO(),
+        odo: Number(l.odo) >= 0 ? Math.round(Number(l.odo)) : 0,
+        note: String(l.note || '').slice(0, 200),
+        cost: Number(l.cost) > 0 ? round2(Number(l.cost)) : 0,
+      }))
       : [],
   };
 }
@@ -482,9 +552,7 @@ function allCategories() {
   return [...DEFAULT_CATEGORIES, ...custom];
 }
 
-/* ---------- 7a. Ожидающие выплаты (доход с доставки) ----------
-   Доход за неделю пн–вс приходит в чт–пт СЛЕДУЮЩЕЙ недели.
-   Пример: смены с 1 (пн) по 7 (вс) → выплата 11 (чт) – 12 (пт). */
+/* ---------- 7a. Ожидающие выплаты ---------- */
 const pendingTx = () => state.tx.filter((t) => t.pending).sort(sortByDateDesc);
 
 function addDays(iso, n) {
@@ -493,14 +561,12 @@ function addDays(iso, n) {
   return toISODate(d);
 }
 
-/** Понедельник недели, в которую была смена */
 function weekStartISO(iso) {
   const d = parseISO(iso);
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // пн = 0 … вс = 6
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return toISODate(d);
 }
 
-/** Рабочая неделя смены и окно её выплаты */
 function payoutWindow(iso) {
   const mon = weekStartISO(iso);
   return {
@@ -511,7 +577,6 @@ function payoutWindow(iso) {
   };
 }
 
-/** «11–12 декабря», «30 ноября – 1 декабря»; short → «11–12 дек» */
 function fmtRange(a, b, short = false) {
   const month = short ? 'short' : 'long';
   const da = parseISO(a);
@@ -523,7 +588,6 @@ function fmtRange(a, b, short = false) {
   return `${fa} – ${fb}`;
 }
 
-/** wait — ещё рано, due — сейчас окно выплаты, late — окно прошло, а подтверждения нет */
 function payoutStatus(win) {
   const today = todayISO();
   const range = fmtRange(win.from, win.to);
@@ -538,7 +602,6 @@ function pendingTag(t) {
   return `<span class="tag tag-pending st-${st.code}">⏳ ${fmtRange(win.from, win.to, true)}</span>`;
 }
 
-/** Ожидающие выплаты, сгруппированные по рабочим неделям (старые — первыми) */
 function pendingWeeks() {
   const map = new Map();
   for (const t of pendingTx()) {
@@ -569,7 +632,6 @@ function refreshPendingSheet() {
   else closeSheet();
 }
 
-/** Подтвердить группу выплат (неделю или все сразу) */
 async function confirmPending(ids, label) {
   const list = state.tx.filter((t) => t.pending && ids.includes(t.id));
   if (!list.length) return;
@@ -641,9 +703,9 @@ function renderPendingCard() {
   const cardCls = codes.includes('late') ? 'late' : (codes.includes('due') ? 'payday' : '');
   el.innerHTML = `
     <div class="pending-card ${cardCls}">
-      <div class="stat-label">⏳ Ожидает выплаты с доставки</div>
+      <div class="card-title" style="margin-bottom:4px">⏳ Ожидает выплаты с доставки</div>
       <div class="pending-value">${money(total, { sign: true })}</div>
-      <div class="hint">Неделя пн–вс выплачивается в чт–пт следующей недели</div>
+      <div class="hint">Выплата за пн–вс приходит в чт–пт следующей недели</div>
       ${weeks.map((w) => {
         const st = payoutStatus(w);
         const n = w.items.length;
@@ -690,7 +752,6 @@ function detectCategory(lower, words) {
   return 'Прочее';
 }
 
-/** «кофе 5.5» → расход 5.5 Еда; «подарок +100» → доход 100 */
 function parseQuick(input) {
   const text = String(input || '').trim();
   if (!text) return null;
@@ -724,11 +785,11 @@ function parseQuick(input) {
 function calcShift(s) {
   const minutes = shiftMinutes(s.start, s.end);
   const hours = minutes / 60;
-  const tax = s.gross * s.taxRate;                 // налог = грязный * 0.13
-  const afterTax = s.gross - tax;                  // после налога
+  const tax = s.gross * s.taxRate;
+  const afterTax = s.gross - tax;
   const liters = (s.km / 100) * s.cons;
-  const fuel = liters * s.fuelPrice;               // топливо = (км / 100) * расход * цена
-  const net = afterTax - fuel;                     // чистыми
+  const fuel = liters * s.fuelPrice;
+  const net = afterTax - fuel;
   return {
     minutes,
     hours,
@@ -749,18 +810,18 @@ function rateShift(perHour) {
   if (perHour >= good) {
     return {
       level: 'high', emoji: '🔥', label: 'Отличная',
-      text: `Отличная смена! Чистыми ${ph} — на уровне или выше вашего порога ${money(good)}/ч.`,
+      text: `Отличная смена! Чистыми ${ph} — на уровне или выше цели ${money(good)}/ч.`,
     };
   }
   if (perHour >= good * factor) {
     return {
       level: 'mid', emoji: '👍', label: 'Нормальная',
-      text: `Нормальная смена: ${ph}. До «хорошей» ставки не хватает ${money(good - perHour)}/ч.`,
+      text: `Нормальная смена: ${ph}. До цели не хватает ${money(good - perHour)}/ч.`,
     };
   }
   return {
     level: 'low', emoji: '😕', label: 'Низкая',
-    text: `Низкая эффективность: ${ph} — меньше ${Math.round(factor * 100)}% от порога ${money(good)}/ч. `
+    text: `Низкая эффективность: ${ph} — меньше ${Math.round(factor * 100)}% от цели ${money(good)}/ч. `
       + 'Проверьте простои и холостой пробег.',
   };
 }
@@ -842,7 +903,6 @@ function renderFinance() {
   let exp = 0;
   let pending = 0;
   for (const t of state.tx) {
-    // Неподтверждённые выплаты не входят ни в баланс, ни в доходы месяца
     if (t.pending) { pending += t.amount; continue; }
     balance += t.type === 'income' ? t.amount : -t.amount;
     if (t.date.startsWith(month)) {
@@ -854,7 +914,7 @@ function renderFinance() {
   $('st-income').textContent = money(inc);
   $('st-expense').textContent = money(exp);
   $('st-pending').hidden = pending <= 0;
-  $('st-pending').textContent = `⏳ ${money(pending, { sign: true })} ожидает подтверждения`;
+  $('st-pending').textContent = `⏳ ${money(pending, { sign: true })} в ожидании`;
 
   renderPendingCard();
   renderCatChips();
@@ -897,7 +957,7 @@ function renderCatSummary() {
       <div class="bar-row">
         <div class="bar-top">
           <span>${esc(catEmoji(cat))} ${esc(cat)}</span>
-          <span><b>${money(sum)}</b> <span class="bar-pct">${pctLabel}</span></span>
+          <span class="tabular"><b>${money(sum)}</b> <span class="bar-pct">${pctLabel}</span></span>
         </div>
         <div class="bar"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
       </div>`;
@@ -975,13 +1035,11 @@ function updateQuickPreview() {
 
 /* ---------- 12. Рендер: Доставка ---------- */
 function renderDelivery() {
-  // Свежий отчёт
   const last = state.ui.lastShiftId && state.shifts.find((s) => s.id === state.ui.lastShiftId);
   $('shift-result').innerHTML = last
     ? shiftReportHTML(last, '<button type="button" class="btn btn-ghost btn-block" data-action="hide-result">Скрыть отчёт</button>')
     : '';
 
-  // Итоги месяца
   const month = currentMonthKey();
   let count = 0;
   let minutes = 0;
@@ -1004,7 +1062,6 @@ function renderDelivery() {
       <div class="mini-stat"><div class="hint">Средняя ставка</div><b>${hours > 0 ? `${money(net / hours)}/ч` : '—'}</b></div>
     </div>`;
 
-  // История смен
   const list = [...state.shifts].sort(sortByDateDesc);
   if (!list.length) {
     $('shift-list').innerHTML = '<div class="empty">Смен пока нет — рассчитайте первую выше</div>';
@@ -1049,7 +1106,87 @@ function updateShiftHint() {
   $('sh-hint').innerHTML = parts.join('<br>');
 }
 
-/* ---------- 13. Рендер: Настройки ---------- */
+/* ---------- 13. Рендер: Авто ---------- */
+function renderCar() {
+  const car = state.car;
+  const titleParts = [car.brand, car.model].filter(Boolean);
+  const fullTitle = titleParts.length ? titleParts.join(' ') : 'Мой автомобиль';
+  const subParts = [car.gen, car.year ? `${car.year} г.` : '', car.engine].filter(Boolean);
+  const subText = subParts.length ? subParts.join(' · ') : 'Нажмите «Профиль», чтобы указать марку, год и двигатель';
+
+  $('car-hero').innerHTML = `
+    <div class="car-card-top">
+      <div class="car-title-wrap">
+        <div class="car-name">
+          <span class="car-color-dot" style="background:${esc(car.color)}"></span>
+          <span>${esc(fullTitle)}</span>
+        </div>
+        <div class="car-sub">${esc(subText)}</div>
+      </div>
+      <button type="button" class="car-edit-btn" data-action="edit-car">✏️ Профиль</button>
+    </div>
+    <div class="odo-box">
+      <div>
+        <div class="odo-label">Текущий одометр</div>
+        <div class="odo-val tabular">${kmFmt(car.odometer)}<span class="odo-unit">км</span></div>
+      </div>
+      <button type="button" class="odo-manual-btn" data-action="edit-odo">+ Пробег</button>
+    </div>
+  `;
+
+  // Расчёт до следующего ТО
+  const interval = car.serviceInterval || 8000;
+  const driven = Math.max(0, car.odometer - car.lastServiceOdo);
+  const remaining = interval - driven;
+  const pct = Math.min(100, Math.max(0, (driven / interval) * 100));
+
+  let statusCls = 'ok';
+  let statusText = `Осталось ${kmFmt(remaining)} км`;
+  if (remaining <= 0) {
+    statusCls = 'over';
+    statusText = `Просрочено на ${kmFmt(Math.abs(remaining))} км!`;
+  } else if (remaining < 1000) {
+    statusCls = 'warn';
+    statusText = `Осталось ${kmFmt(remaining)} км (пора на ТО)`;
+  }
+
+  $('car-service-body').innerHTML = `
+    <div class="service-stats">
+      <div class="service-left ${statusCls} tabular">${statusText}</div>
+      <div class="hint tabular">${kmFmt(driven)} / ${kmFmt(interval)} км</div>
+    </div>
+    <div class="service-bar">
+      <div class="service-bar-fill ${statusCls}" style="width:${pct.toFixed(1)}%"></div>
+    </div>
+    <div class="service-meta">
+      <span>Прошлое ТО: <b>${kmFmt(car.lastServiceOdo)} км</b></span>
+      <span>${esc(humanDate(car.lastServiceDate))}</span>
+    </div>
+    <button type="button" class="btn btn-primary btn-block" data-action="done-service">✅ Я сделал ТО</button>
+  `;
+
+  $('car-auto-odo').checked = !!car.autoAddShiftKm;
+
+  // Журнал обслуживания
+  const logs = [...(car.logs || [])].sort((a, b) => b.date.localeCompare(a.date) || b.odo - a.odo);
+  if (!logs.length) {
+    $('car-logs-list').innerHTML = '<div class="empty">Записей об обслуживании пока нет</div>';
+  } else {
+    $('car-logs-list').innerHTML = logs.map((l) => `
+      <div class="tx-item">
+        <div class="tx-icon">🔧</div>
+        <div class="tx-main">
+          <div class="tx-cat">${esc(humanDate(l.date))} · <span class="tabular">${kmFmt(l.odo)} км</span></div>
+          <div class="tx-note">${esc(l.note || 'Плановое ТО')}</div>
+        </div>
+        ${l.cost > 0 ? `<div class="tx-amount expense">${money(-l.cost)}</div>` : ''}
+        <button type="button" class="icon-btn" data-action="delete-car-log" data-id="${esc(l.id)}" aria-label="Удалить">✕</button>
+      </div>
+    `).join('');
+  }
+}
+
+/* ---------- 14. Рендер: Настройки ---------- */
 function fillSettingsForm() {
   $('set-currency').value = state.settings.currency;
   $('set-fuel').value = state.settings.fuelPrice;
@@ -1071,7 +1208,7 @@ function renderSettings() {
   const shChunks = splitIntoChunks(state.shifts).length;
   $('storage-info').innerHTML = `
     Хранилище: <b>${esc(Storage.backend.name)}</b><br>
-    Операций: ${state.tx.length} (ключей: ${txChunks}) · Смен: ${state.shifts.length} (ключей: ${shChunks})`;
+    Операций: ${state.tx.length} (${txChunks} кл.) · Смен: ${state.shifts.length} (${shChunks} кл.) · Авто: 1 кл.`;
 }
 
 function renderAll() {
@@ -1079,11 +1216,12 @@ function renderAll() {
   document.querySelectorAll('.js-cur').forEach((el) => { el.textContent = cur(); });
   renderFinance();
   renderDelivery();
+  renderCar();
   renderSettings();
   updateShiftHint();
 }
 
-/* ---------- 14. Действия: операции ---------- */
+/* ---------- 15. Действия: Финансы ---------- */
 function addTx(data) {
   const t = {
     id: uid(),
@@ -1186,7 +1324,7 @@ function addCustomCategory() {
   renderSettings();
 }
 
-/* ---------- 15. Действия: смены ---------- */
+/* ---------- 16. Действия: Доставка (с синхронизацией пробега) ---------- */
 function failField(msg, id) {
   hapticNotify('error');
   toast(msg);
@@ -1228,8 +1366,6 @@ function onShiftSubmit(e) {
   const c = calcShift(shift);
   const net = round2(c.net);
 
-  // «Чистыми» → в доходы со статусом «ожидает выплаты» (на баланс — после подтверждения в чт–пт).
-  // Если смена ушла в минус — сразу записываем как расход.
   if (net !== 0) {
     const t = addTx({
       type: net > 0 ? 'income' : 'expense',
@@ -1244,7 +1380,14 @@ function onShiftSubmit(e) {
   }
   state.shifts.push(shift);
 
-  // Запоминаем последние значения
+  // Автоприбавление пробега смены к одометру авто
+  let odoAdded = false;
+  if (state.car.autoAddShiftKm && shift.km > 0) {
+    state.car.odometer = round2(state.car.odometer + shift.km);
+    Storage.save('car');
+    odoAdded = true;
+  }
+
   if (cons > 0) state.settings.consumption = shift.cons;
   state.settings.lastStart = start;
   state.settings.lastEnd = end;
@@ -1258,10 +1401,11 @@ function onShiftSubmit(e) {
   document.activeElement && document.activeElement.blur();
   renderAll();
   hapticNotify('success');
-  const win = payoutWindow(date);
+
+  const odoMsg = odoAdded ? ` · +${num(shift.km)} км к одометру` : '';
   toast(net > 0
-    ? `Смена сохранена · ${money(net, { sign: true })} придёт ${fmtRange(win.from, win.to)}`
-    : 'Смена сохранена');
+    ? `Смена сохранена · ${money(net, { sign: true })}${odoMsg}`
+    : `Смена сохранена${odoMsg}`);
   requestAnimationFrame(() => $('shift-result').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 
@@ -1319,7 +1463,240 @@ async function deleteShift(id) {
   toast(removeTx ? 'Смена и запись дохода удалены' : 'Смена удалена');
 }
 
-/* ---------- 16. Экспорт / импорт ---------- */
+/* ---------- 17. Действия: Авто (Профиль, одометр, ТО) ---------- */
+function openEditCarSheet() {
+  const c = state.car;
+  state.ui.selectedCarColor = c.color || '#64748b';
+  openSheet('Профиль автомобиля', `
+    <div class="row2">
+      <label class="field">
+        <span>Марка</span>
+        <input id="car-brand" type="text" maxlength="30" placeholder="Volkswagen" value="${esc(c.brand)}">
+      </label>
+      <label class="field">
+        <span>Модель</span>
+        <input id="car-model" type="text" maxlength="30" placeholder="Passat" value="${esc(c.model)}">
+      </label>
+    </div>
+    <div class="row2">
+      <label class="field">
+        <span>Поколение</span>
+        <input id="car-gen" type="text" maxlength="30" placeholder="B6 / E46 / II рест." value="${esc(c.gen)}">
+      </label>
+      <label class="field">
+        <span>Год выпуска</span>
+        <input id="car-year" type="text" inputmode="numeric" maxlength="4" placeholder="2008" value="${esc(c.year)}">
+      </label>
+    </div>
+    <label class="field">
+      <span>Двигатель (объём, тип, мощность)</span>
+      <input id="car-engine" type="text" maxlength="40" placeholder="1.9 TDI 105 л.с." value="${esc(c.engine)}">
+    </label>
+    <label class="field">
+      <span>Текущий общий пробег, км</span>
+      <input id="car-odo-input" class="tabular" type="text" inputmode="decimal" placeholder="245000" value="${c.odometer || ''}">
+    </label>
+    <div class="field">
+      <span>Цвет автомобиля</span>
+      <div class="color-swatches" id="car-color-swatches">
+        ${CAR_COLORS.map((col) => `
+          <button type="button" class="swatch ${col.hex.toLowerCase() === state.ui.selectedCarColor.toLowerCase() ? 'active' : ''}"
+            style="background:${col.hex}" data-action="pick-car-color" data-color="${col.hex}" aria-label="${col.name}"></button>
+        `).join('')}
+      </div>
+    </div>
+    <button type="button" class="btn btn-primary btn-block" data-action="save-car-profile">Сохранить профиль</button>
+  `);
+}
+
+function saveCarProfile() {
+  const odoVal = $('car-odo-input').value.trim();
+  const odo = odoVal === '' ? 0 : parseNum(odoVal);
+  if (!(odo >= 0)) return failField('Некорректный пробег', 'car-odo-input');
+
+  state.car.brand = $('car-brand').value.trim().slice(0, 30);
+  state.car.model = $('car-model').value.trim().slice(0, 30);
+  state.car.gen = $('car-gen').value.trim().slice(0, 30);
+  state.car.year = $('car-year').value.trim().slice(0, 10);
+  state.car.engine = $('car-engine').value.trim().slice(0, 40);
+  state.car.color = state.ui.selectedCarColor;
+  state.car.odometer = round2(odo);
+
+  Storage.save('car');
+  closeSheet();
+  renderCar();
+  hapticNotify('success');
+  toast('Профиль автомобиля сохранён');
+}
+
+function openEditOdoSheet() {
+  openSheet('Обновить пробег вручную', `
+    <p class="hint">Текущий пробег: <b>${kmFmt(state.car.odometer)} км</b>. Вы можете прибавить пробег за личные поездки или задать точное значение с приборной панели.</p>
+    <label class="field">
+      <span>Прибавить километров (+ км)</span>
+      <input id="odo-add-val" class="tabular" type="text" inputmode="decimal" placeholder="Например: 45">
+    </label>
+    <button type="button" class="btn btn-primary btn-block" data-action="apply-odo-add">Прибавить к одометру</button>
+    <div class="or">или установить точное значение</div>
+    <label class="field">
+      <span>Новый общий пробег, км</span>
+      <input id="odo-exact-val" class="tabular" type="text" inputmode="decimal" value="${Math.round(state.car.odometer)}">
+    </label>
+    <button type="button" class="btn btn-block" data-action="apply-odo-exact">Установить точный пробег</button>
+  `);
+}
+
+function applyOdoAdd() {
+  const add = parseNum($('odo-add-val').value);
+  if (!(add > 0)) return failField('Введите пробег больше нуля', 'odo-add-val');
+  state.car.odometer = round2(state.car.odometer + add);
+  Storage.save('car');
+  closeSheet();
+  renderCar();
+  hapticNotify('success');
+  toast(`+${num(add)} км добавлено к одометру`);
+}
+
+function applyOdoExact() {
+  const exact = parseNum($('odo-exact-val').value);
+  if (!(exact >= 0)) return failField('Некорректный пробег', 'odo-exact-val');
+  state.car.odometer = round2(exact);
+  Storage.save('car');
+  closeSheet();
+  renderCar();
+  hapticNotify('success');
+  toast(`Одометр обновлён: ${kmFmt(state.car.odometer)} км`);
+}
+
+function openEditServiceSheet() {
+  const c = state.car;
+  openSheet('Настройки интервала ТО', `
+    <label class="field">
+      <span>Интервал замены (км)</span>
+      <input id="srv-interval" class="tabular" type="text" inputmode="numeric" placeholder="8000" value="${c.serviceInterval || 8000}">
+    </label>
+    <label class="field">
+      <span>Пробег на момент последнего ТО (км)</span>
+      <input id="srv-last-odo" class="tabular" type="text" inputmode="numeric" value="${Math.round(c.lastServiceOdo)}">
+    </label>
+    <label class="field">
+      <span>Дата последнего ТО</span>
+      <input id="srv-last-date" type="date" value="${esc(c.lastServiceDate || todayISO())}">
+    </label>
+    <button type="button" class="btn btn-primary btn-block" data-action="save-service-settings">Сохранить настройки ТО</button>
+  `);
+}
+
+function saveServiceSettings() {
+  const interval = parseNum($('srv-interval').value);
+  const lastOdo = parseNum($('srv-last-odo').value);
+  const lastDate = $('srv-last-date').value || todayISO();
+
+  if (!(interval > 0)) return failField('Интервал должен быть больше 0 км', 'srv-interval');
+  if (!(lastOdo >= 0)) return failField('Некорректный пробег прошлого ТО', 'srv-last-odo');
+
+  state.car.serviceInterval = Math.round(interval);
+  state.car.lastServiceOdo = round2(lastOdo);
+  state.car.lastServiceDate = lastDate;
+
+  Storage.save('car');
+  closeSheet();
+  renderCar();
+  hapticNotify('success');
+  toast('Параметры ТО обновлены');
+}
+
+function openDoneServiceSheet(isLogOnly = false) {
+  const odoNow = Math.round(state.car.odometer);
+  const title = isLogOnly ? 'Добавить запись в журнал' : 'Фиксация пройденного ТО';
+  const btnText = isLogOnly ? 'Сохранить запись' : '✅ Сбросить счётчик и сохранить';
+  openSheet(title, `
+    <p class="hint">${isLogOnly
+      ? 'Запишите выполненные работы в историю обслуживания автомобиля.'
+      : 'Текущий пробег и дата запишутся как точка отсчёта нового интервала ТО.'}</p>
+    <div class="row2">
+      <label class="field">
+        <span>Пробег, км</span>
+        <input id="log-odo" class="tabular" type="text" inputmode="numeric" value="${odoNow}">
+      </label>
+      <label class="field">
+        <span>Дата</span>
+        <input id="log-date" type="date" value="${todayISO()}">
+      </label>
+    </div>
+    <label class="field">
+      <span>Что сделано (заметка)</span>
+      <textarea id="log-note" rows="3" placeholder="Замена масла, масляного и воздушного фильтра…"></textarea>
+    </label>
+    <label class="field">
+      <span>Стоимость работ/запчастей, <span class="js-cur">${cur()}</span> (необязательно)</span>
+      <input id="log-cost" class="tabular" type="text" inputmode="decimal" placeholder="0.00">
+    </label>
+    <div class="switch-row" style="margin-bottom:14px">
+      <div class="switch-info">
+        <div class="switch-title" style="font-size:14px">Списать стоимость в «Финансы»</div>
+        <div class="hint">Создаст расход в категории «Авто / ТО»</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="log-add-tx" checked>
+        <span class="slider"></span>
+      </label>
+    </div>
+    <button type="button" class="btn btn-primary btn-block" data-action="confirm-done-service" data-logonly="${isLogOnly ? '1' : '0'}">${btnText}</button>
+  `);
+}
+
+function confirmDoneService(isLogOnly) {
+  const odo = parseNum($('log-odo').value);
+  const date = $('log-date').value || todayISO();
+  const note = $('log-note').value.trim() || 'Плановое ТО';
+  const costVal = $('log-cost').value.trim();
+  const cost = costVal === '' ? 0 : parseNum(costVal);
+  const addToFinance = $('log-add-tx').checked;
+
+  if (!(odo >= 0)) return failField('Укажите корректный пробег', 'log-odo');
+  if (!(cost >= 0)) return failField('Некорректная стоимость', 'log-cost');
+
+  if (!isLogOnly) {
+    state.car.lastServiceOdo = round2(odo);
+    state.car.lastServiceDate = date;
+    if (odo > state.car.odometer) state.car.odometer = round2(odo);
+  }
+
+  state.car.logs.unshift({
+    id: uid(),
+    date,
+    odo: Math.round(odo),
+    note: note.slice(0, 200),
+    cost: round2(cost),
+  });
+  Storage.save('car');
+
+  if (cost > 0 && addToFinance) {
+    addTx({
+      type: 'expense',
+      amount: round2(cost),
+      cat: 'Авто / ТО',
+      date,
+      note: `${note} (${kmFmt(odo)} км)`,
+    });
+  }
+
+  closeSheet();
+  renderAll();
+  hapticNotify('success');
+  toast(isLogOnly ? 'Запись добавлена в журнал' : 'ТО зафиксировано, счётчик сброшен!');
+}
+
+async function deleteCarLog(id) {
+  if (!(await tgConfirm('Удалить эту запись из журнала обслуживания?'))) return;
+  state.car.logs = state.car.logs.filter((l) => l.id !== id);
+  Storage.save('car');
+  renderCar();
+  toast('Запись удалена');
+}
+
+/* ---------- 18. Экспорт / импорт ---------- */
 function downloadFile(name, content, mime) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -1360,7 +1737,6 @@ async function copyText(text) {
   }
 }
 
-/** Шторка экспорта: в WebView Telegram скачивание blob работает не везде, поэтому даём 3 способа. */
 function openExportSheet(title, name, content, mime, info) {
   state.ui.pendingExport = { name, content, mime };
   openSheet(title, `
@@ -1373,7 +1749,7 @@ function openExportSheet(title, name, content, mime, info) {
 
 function csvCell(v, isText) {
   let s = String(v == null ? '' : v);
-  if (isText && /^[=+\-@]/.test(s)) s = `'${s}`; // защита от формул в Excel
+  if (isText && /^[=+\-@]/.test(s)) s = `'${s}`;
   return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -1397,8 +1773,7 @@ function exportCSV() {
       csvCell(t.note, true),
     ].join(';'));
   }
-  // BOM + «;» + запятая в дробях — Excel в русской локали откроет корректно
-  const csv = '﻿' + rows.join('\r\n');
+  const csv = '\uFEFF' + rows.join('\r\n');
   const filterNames = { all: 'все', income: 'доходы', expense: 'расходы', month: 'за месяц' };
   openExportSheet('Экспорт в CSV', `finance-${todayISO()}.csv`, csv, 'text/csv;charset=utf-8',
     `Записей: <b>${list.length}</b> (фильтр: ${filterNames[state.ui.txFilter]}). Формат совместим с Excel.`);
@@ -1406,16 +1781,17 @@ function exportCSV() {
 
 function exportJSON() {
   const data = {
-    app: 'tg-finance-delivery',
-    version: 1,
+    app: 'tg-finance-delivery-car',
+    version: 3,
     exportedAt: new Date().toISOString(),
     settings: state.settings,
+    car: state.car,
     tx: state.tx,
     shifts: state.shifts,
   };
-  openExportSheet('Экспорт JSON бэкапа', `finance-backup-${todayISO()}.json`,
+  openExportSheet('Экспорт полного JSON-бэкапа', `finance-car-backup-${todayISO()}.json`,
     JSON.stringify(data, null, 2), 'application/json',
-    `Операций: <b>${state.tx.length}</b>, смен: <b>${state.shifts.length}</b>, своих категорий: <b>${state.settings.customCats.length}</b>.`);
+    `Операций: <b>${state.tx.length}</b>, смен: <b>${state.shifts.length}</b>, записей ТО: <b>${state.car.logs.length}</b>.`);
 }
 
 async function handleExportAction(action) {
@@ -1441,7 +1817,7 @@ function openImportSheet() {
     <p class="hint">Выберите файл бэкапа (.json) или вставьте его содержимое. <b>Текущие данные будут заменены.</b></p>
     <button type="button" class="btn btn-primary btn-block" data-action="import-pick-file">📂 Выбрать файл</button>
     <div class="or">или</div>
-    <textarea id="import-text" rows="6" placeholder='{"tx": [...], "shifts": [...]}'></textarea>
+    <textarea id="import-text" rows="6" placeholder='{"tx": [...], "shifts": [...], "car": {...}}'></textarea>
     <button type="button" class="btn btn-block" style="margin-top:8px" data-action="import-text">Импортировать из текста</button>`);
 }
 
@@ -1453,21 +1829,24 @@ async function importData(text) {
     await tgAlert('Некорректный JSON — проверьте файл.');
     return;
   }
-  if (!obj || typeof obj !== 'object' || (!Array.isArray(obj.tx) && !Array.isArray(obj.shifts))) {
+  if (!obj || typeof obj !== 'object' || (!Array.isArray(obj.tx) && !Array.isArray(obj.shifts) && !obj.car)) {
     await tgAlert('Файл не похож на бэкап этого приложения.');
     return;
   }
   const settings = sanitizeSettings(obj.settings || state.settings);
+  const car = obj.car ? sanitizeCar(obj.car) : state.car;
   const tx = (obj.tx || []).map(sanitizeTx).filter(Boolean);
   const shifts = (obj.shifts || []).map(sanitizeShift).filter(Boolean);
 
-  if (!(await tgConfirm(`Импортировать ${tx.length} операций и ${shifts.length} смен?\nТекущие данные будут заменены.`))) return;
+  if (!(await tgConfirm(`Импортировать ${tx.length} операций, ${shifts.length} смен и профиль авто?\nТекущие данные будут заменены.`))) return;
 
   state.settings = settings;
+  state.car = car;
   state.tx = tx;
   state.shifts = shifts;
   state.ui.lastShiftId = null;
   Storage.save('settings');
+  Storage.save('car');
   Storage.save('tx');
   Storage.save('shifts');
   await Storage.flush();
@@ -1476,21 +1855,22 @@ async function importData(text) {
   initForms();
   renderAll();
   hapticNotify('success');
-  toast('Данные импортированы');
+  toast('Данные успешно импортированы');
 }
 
 async function clearAllData() {
   const choice = await tgPopup({
-    title: 'Очистить все данные?',
-    message: 'Будут удалены все операции, смены и настройки. Действие нельзя отменить — сначала сделайте JSON бэкап.',
+    title: 'Сбросить все данные?',
+    message: 'Будут удалены операции, смены, данные автомобиля и настройки. Действие нельзя отменить.',
     buttons: [{ id: 'yes', type: 'destructive', text: 'Удалить всё' }, { type: 'cancel' }],
-  }, () => (window.confirm('Удалить ВСЕ операции, смены и настройки? Действие нельзя отменить.') ? 'yes' : null));
+  }, () => (window.confirm('Удалить ВСЕ данные, включая авто и смены? Действие нельзя отменить.') ? 'yes' : null));
   if (choice !== 'yes') return;
 
   await Storage.clearAll();
   state.tx = [];
   state.shifts = [];
   state.settings = defaultSettings();
+  state.car = defaultCar();
   state.ui.lastShiftId = null;
   state.ui.txCat = 'Еда';
   initForms();
@@ -1499,14 +1879,14 @@ async function clearAllData() {
   toast('Все данные удалены');
 }
 
-/* ---------- 17. Настройки ---------- */
+/* ---------- 19. Настройки ---------- */
 function saveSettings() {
   const currency = $('set-currency').value.trim().toUpperCase();
   const fuel = parseNum($('set-fuel').value);
   const rate = parseNum($('set-rate').value);
   if (!currency) return failField('Укажите валюту', 'set-currency');
   if (!(fuel > 0)) return failField('Цена топлива должна быть больше нуля', 'set-fuel');
-  if (!(rate > 0)) return failField('Порог ставки должен быть больше нуля', 'set-rate');
+  if (!(rate > 0)) return failField('Целевая ставка должна быть больше нуля', 'set-rate');
 
   state.settings.currency = currency.slice(0, 5);
   state.settings.fuelPrice = Math.round(fuel * 1000) / 1000;
@@ -1528,7 +1908,7 @@ async function deleteCustomCat(index) {
   renderAll();
 }
 
-/* ---------- 18. События ---------- */
+/* ---------- 20. События ---------- */
 function initForms() {
   const today = todayISO();
   $('tx-date').value = today;
@@ -1545,7 +1925,6 @@ function setTxType(type) {
 }
 
 function onClick(e) {
-  // Тактильная отдача на любую кнопку
   if (e.target.closest('button, [data-action]')) haptic('light');
 
   const el = e.target.closest('[data-action]');
@@ -1595,6 +1974,27 @@ function onClick(e) {
       state.ui.lastShiftId = null;
       renderDelivery();
       break;
+
+    /* Действия вкладки «Авто» */
+    case 'edit-car': openEditCarSheet(); break;
+    case 'pick-car-color':
+      state.ui.selectedCarColor = el.dataset.color;
+      document.querySelectorAll('#car-color-swatches .swatch').forEach((s) => {
+        s.classList.toggle('active', s.dataset.color === el.dataset.color);
+      });
+      break;
+    case 'save-car-profile': saveCarProfile(); break;
+    case 'edit-odo': openEditOdoSheet(); break;
+    case 'apply-odo-add': applyOdoAdd(); break;
+    case 'apply-odo-exact': applyOdoExact(); break;
+    case 'edit-service': openEditServiceSheet(); break;
+    case 'save-service-settings': saveServiceSettings(); break;
+    case 'done-service': openDoneServiceSheet(false); break;
+    case 'add-service-note': openDoneServiceSheet(true); break;
+    case 'confirm-done-service': confirmDoneService(el.dataset.logonly === '1'); break;
+    case 'delete-car-log': deleteCarLog(id); break;
+
+    /* Общие и Настройки */
     case 'close-sheet': closeSheet(); break;
     case 'save-settings': saveSettings(); break;
     case 'delete-custom-cat': deleteCustomCat(Number(el.dataset.index)); break;
@@ -1629,6 +2029,13 @@ function bindEvents() {
     $(id).addEventListener('change', updateShiftHint);
   });
 
+  $('car-auto-odo').addEventListener('change', (e) => {
+    state.car.autoAddShiftKm = e.target.checked;
+    Storage.save('car');
+    haptic('light');
+    toast(e.target.checked ? 'Пробег смен будет прибавляться' : 'Автоприбавление пробега отключено');
+  });
+
   $('custom-cat-name').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); addCustomCategory(); }
   });
@@ -1644,7 +2051,6 @@ function bindEvents() {
     }
   });
 
-  // Сохраняем незаписанные изменения при сворачивании / закрытии
   document.addEventListener('visibilitychange', () => { if (document.hidden) Storage.flush(); });
   window.addEventListener('pagehide', () => Storage.flush());
 }
@@ -1666,7 +2072,7 @@ function setupTelegram() {
   try { if (tgVersion('6.1')) tg.BackButton.onClick(closeSheet); } catch (e) { /* noop */ }
 }
 
-/* ---------- 19. Запуск ---------- */
+/* ---------- 21. Запуск ---------- */
 async function init() {
   setupTelegram();
   bindEvents();
@@ -1675,6 +2081,7 @@ async function init() {
     await Storage.init();
     const data = await Storage.load();
     state.settings = data.settings;
+    state.car = data.car;
     state.tx = (data.tx || []).map(sanitizeTx).filter(Boolean);
     state.shifts = (data.shifts || []).map(sanitizeShift).filter(Boolean);
   } catch (e) {
