@@ -26,11 +26,19 @@ const DEFAULT_CATEGORIES = [
   { name: 'Здоровье', emoji: '💊' },
   { name: 'Развлечения', emoji: '🎮' },
   { name: 'Доставка', emoji: '🛵' },
+  { name: 'Зарплата', emoji: '💼' },
+  { name: 'Кредит', emoji: '💳' },
   { name: 'Прочее', emoji: '📦' },
 ];
 
+// Выплата за неделю пн–вс приходит в чт–пт СЛЕДУЮЩЕЙ недели.
+// Смещение от понедельника следующей недели: 0 = пн … 3 = чт, 4 = пт
+const PAYOUT = { FIRST_DAY: 3, LAST_DAY: 4 };
+
 // Ключевые слова для быстрого ввода (сравнение по началу слова)
 const CATEGORY_KEYWORDS = {
+  'Зарплата': ['зарплат', 'зп', 'аванс', 'преми', 'оклад'],
+  'Кредит': ['кредит', 'рассрочк', 'займ', 'заем', 'заём', 'долг', 'платеж', 'платёж'],
   'Еда': ['кофе', 'кафе', 'еда', 'обед', 'ужин', 'завтрак', 'перекус', 'продукт', 'магазин', 'супермаркет',
     'ресторан', 'пицц', 'шаурм', 'бургер', 'суши', 'хлеб', 'молок', 'чай', 'булк', 'евроопт', 'гиппо',
     'соседи', 'санта', 'корона', 'макдон', 'kfc', 'вкусно', 'столов', 'фрукт', 'овощ', 'мяс'],
@@ -440,6 +448,8 @@ function sanitizeTx(t) {
     ts: Number(t.ts) || Date.now(),
   };
   if (t.shiftId) out.shiftId = String(t.shiftId);
+  if (t.pending && t.type === 'income') out.pending = true;
+  if (t.confirmedAt) out.confirmedAt = Number(t.confirmedAt) || undefined;
   return out;
 }
 
@@ -466,7 +476,201 @@ function sanitizeShift(s) {
 }
 
 /* ---------- 7. Категории ---------- */
-const allCategories = () => [...DEFAULT_CATEGORIES, ...(state.settings.customCats || [])];
+function allCategories() {
+  const defaults = new Set(DEFAULT_CATEGORIES.map((c) => c.name.toLowerCase()));
+  const custom = (state.settings.customCats || []).filter((c) => !defaults.has(c.name.toLowerCase()));
+  return [...DEFAULT_CATEGORIES, ...custom];
+}
+
+/* ---------- 7a. Ожидающие выплаты (доход с доставки) ----------
+   Доход за неделю пн–вс приходит в чт–пт СЛЕДУЮЩЕЙ недели.
+   Пример: смены с 1 (пн) по 7 (вс) → выплата 11 (чт) – 12 (пт). */
+const pendingTx = () => state.tx.filter((t) => t.pending).sort(sortByDateDesc);
+
+function addDays(iso, n) {
+  const d = parseISO(iso);
+  d.setDate(d.getDate() + n);
+  return toISODate(d);
+}
+
+/** Понедельник недели, в которую была смена */
+function weekStartISO(iso) {
+  const d = parseISO(iso);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // пн = 0 … вс = 6
+  return toISODate(d);
+}
+
+/** Рабочая неделя смены и окно её выплаты */
+function payoutWindow(iso) {
+  const mon = weekStartISO(iso);
+  return {
+    weekFrom: mon,
+    weekTo: addDays(mon, 6),
+    from: addDays(mon, 7 + PAYOUT.FIRST_DAY),
+    to: addDays(mon, 7 + PAYOUT.LAST_DAY),
+  };
+}
+
+/** «11–12 декабря», «30 ноября – 1 декабря»; short → «11–12 дек» */
+function fmtRange(a, b, short = false) {
+  const month = short ? 'short' : 'long';
+  const da = parseISO(a);
+  const db = parseISO(b);
+  const fb = db.toLocaleDateString('ru-RU', { day: 'numeric', month }).replace('.', '');
+  if (a === b) return fb;
+  if (da.getMonth() === db.getMonth()) return `${da.getDate()}–${fb}`;
+  const fa = da.toLocaleDateString('ru-RU', { day: 'numeric', month }).replace('.', '');
+  return `${fa} – ${fb}`;
+}
+
+/** wait — ещё рано, due — сейчас окно выплаты, late — окно прошло, а подтверждения нет */
+function payoutStatus(win) {
+  const today = todayISO();
+  const range = fmtRange(win.from, win.to);
+  if (today < win.from) return { code: 'wait', text: `придёт ${range}` };
+  if (today <= win.to) return { code: 'due', text: `💸 выплата сейчас (${range}) — проверьте` };
+  return { code: 'late', text: `⚠️ должна была прийти ${range}` };
+}
+
+function pendingTag(t) {
+  const win = payoutWindow(t.date);
+  const st = payoutStatus(win);
+  return `<span class="tag tag-pending st-${st.code}">⏳ ${fmtRange(win.from, win.to, true)}</span>`;
+}
+
+/** Ожидающие выплаты, сгруппированные по рабочим неделям (старые — первыми) */
+function pendingWeeks() {
+  const map = new Map();
+  for (const t of pendingTx()) {
+    const w = payoutWindow(t.date);
+    if (!map.has(w.weekFrom)) map.set(w.weekFrom, { ...w, items: [], total: 0 });
+    const g = map.get(w.weekFrom);
+    g.items.push(t);
+    g.total += t.amount;
+  }
+  return [...map.values()].sort((a, b) => a.weekFrom.localeCompare(b.weekFrom));
+}
+
+function confirmTx(id, silent = false) {
+  const t = state.tx.find((x) => x.id === id);
+  if (!t || !t.pending) return;
+  delete t.pending;
+  t.confirmedAt = Date.now();
+  Storage.save('tx');
+  if (!silent) {
+    hapticNotify('success');
+    toast(`✅ Выплата получена: ${money(t.amount, { sign: true })} на балансе`);
+  }
+}
+
+function refreshPendingSheet() {
+  if (!$('sheet').classList.contains('open') || $('sheet-title').textContent !== 'Ожидают выплаты') return;
+  if (pendingTx().length) $('sheet-body').innerHTML = pendingSheetHTML();
+  else closeSheet();
+}
+
+/** Подтвердить группу выплат (неделю или все сразу) */
+async function confirmPending(ids, label) {
+  const list = state.tx.filter((t) => t.pending && ids.includes(t.id));
+  if (!list.length) return;
+  const total = list.reduce((s, t) => s + t.amount, 0);
+  if (!(await tgConfirm(`Подтвердить, что пришла выплата ${label}: ${money(total, { sign: true })}?`))) return;
+  list.forEach((t) => confirmTx(t.id, true));
+  renderAll();
+  refreshPendingSheet();
+  hapticNotify('success');
+  toast(`✅ ${money(total, { sign: true })} зачислено на баланс`);
+}
+
+function confirmWeek(weekFrom) {
+  const g = pendingWeeks().find((w) => w.weekFrom === weekFrom);
+  if (g) confirmPending(g.items.map((t) => t.id), `за смены ${fmtRange(g.weekFrom, g.weekTo)}`);
+}
+
+function confirmAllPending() {
+  confirmPending(pendingTx().map((t) => t.id), 'за все недели');
+}
+
+function pendingSheetHTML() {
+  const weeks = pendingWeeks();
+  const total = weeks.reduce((s, w) => s + w.total, 0);
+  return `
+    <p class="hint">Неделя пн–вс выплачивается в чт–пт следующей недели. Отметьте ✓ смены, за которые деньги уже пришли.</p>
+    ${weeks.map((w) => {
+      const st = payoutStatus(w);
+      return `
+        <div class="card list">
+          <div class="pw-head">
+            <div>
+              <div class="tx-cat">Смены ${fmtRange(w.weekFrom, w.weekTo)}</div>
+              <div class="tx-note st-${st.code}">${st.text}</div>
+            </div>
+            <button type="button" class="btn btn-small btn-primary" data-action="confirm-week" data-week="${w.weekFrom}">✓ Вся неделя</button>
+          </div>
+          ${w.items.map((t) => `
+            <div class="tx-item">
+              <div class="tx-icon">⏳</div>
+              <div class="tx-main">
+                <div class="tx-cat">${esc(humanDate(t.date))}</div>
+                ${t.note ? `<div class="tx-note">${esc(t.note)}</div>` : ''}
+              </div>
+              <div class="tx-amount pending">${money(t.amount, { sign: true })}</div>
+              <button type="button" class="icon-btn confirm-btn" data-action="confirm-tx" data-id="${esc(t.id)}" aria-label="Пришло">✓</button>
+            </div>`).join('')}
+        </div>`;
+    }).join('')}
+    ${weeks.length > 1
+      ? `<button type="button" class="btn btn-primary btn-block" data-action="confirm-all">✓ Пришло всё · ${money(total, { sign: true })}</button>`
+      : ''}`;
+}
+
+function openPendingSheet() {
+  if (!pendingTx().length) return;
+  openSheet('Ожидают выплаты', pendingSheetHTML());
+}
+
+function renderPendingCard() {
+  const weeks = pendingWeeks();
+  const el = $('pending-card');
+  if (!weeks.length) {
+    el.innerHTML = '';
+    return;
+  }
+  const total = weeks.reduce((s, w) => s + w.total, 0);
+  const codes = weeks.map((w) => payoutStatus(w).code);
+  const cardCls = codes.includes('late') ? 'late' : (codes.includes('due') ? 'payday' : '');
+  el.innerHTML = `
+    <div class="pending-card ${cardCls}">
+      <div class="stat-label">⏳ Ожидает выплаты с доставки</div>
+      <div class="pending-value">${money(total, { sign: true })}</div>
+      <div class="hint">Неделя пн–вс выплачивается в чт–пт следующей недели</div>
+      ${weeks.map((w) => {
+        const st = payoutStatus(w);
+        const n = w.items.length;
+        return `
+          <div class="pw-row">
+            <div class="tx-main">
+              <div class="tx-cat">Смены ${fmtRange(w.weekFrom, w.weekTo)}</div>
+              <div class="tx-note st-${st.code}">${n} ${plural(n, ['смена', 'смены', 'смен'])} · ${st.text}</div>
+            </div>
+            <div class="pw-side">
+              <div class="tx-amount pending">${money(w.total, { sign: true })}</div>
+              <button type="button" class="btn btn-small btn-primary" data-action="confirm-week" data-week="${w.weekFrom}">✓ Пришло</button>
+            </div>
+          </div>`;
+      }).join('')}
+      <button type="button" class="btn btn-ghost btn-block" data-action="open-pending">Подробнее по сменам →</button>
+    </div>`;
+}
+
+function plural(n, forms) {
+  const a = Math.abs(n) % 100;
+  const b = a % 10;
+  if (a > 10 && a < 20) return forms[2];
+  if (b > 1 && b < 5) return forms[1];
+  if (b === 1) return forms[0];
+  return forms[2];
+}
 
 function catEmoji(name) {
   const c = allCategories().find((x) => x.name === name);
@@ -636,7 +840,10 @@ function renderFinance() {
   let balance = 0;
   let inc = 0;
   let exp = 0;
+  let pending = 0;
   for (const t of state.tx) {
+    // Неподтверждённые выплаты не входят ни в баланс, ни в доходы месяца
+    if (t.pending) { pending += t.amount; continue; }
     balance += t.type === 'income' ? t.amount : -t.amount;
     if (t.date.startsWith(month)) {
       if (t.type === 'income') inc += t.amount; else exp += t.amount;
@@ -646,7 +853,10 @@ function renderFinance() {
   $('st-balance').classList.toggle('negative', balance < 0);
   $('st-income').textContent = money(inc);
   $('st-expense').textContent = money(exp);
+  $('st-pending').hidden = pending <= 0;
+  $('st-pending').textContent = `⏳ ${money(pending, { sign: true })} ожидает подтверждения`;
 
+  renderPendingCard();
   renderCatChips();
   renderCatSummary();
   renderTxList();
@@ -730,10 +940,11 @@ function renderTxList() {
         <div class="tx-item">
           <div class="tx-icon">${esc(catEmoji(t.cat))}</div>
           <div class="tx-main">
-            <div class="tx-cat">${esc(t.cat)}${t.shiftId ? '<span class="tag">смена</span>' : ''}</div>
+            <div class="tx-cat">${esc(t.cat)}${t.shiftId ? '<span class="tag">смена</span>' : ''}${t.pending ? pendingTag(t) : ''}</div>
             ${t.note ? `<div class="tx-note">${esc(t.note)}</div>` : ''}
           </div>
-          <div class="tx-amount ${t.type}">${money(signed, { sign: true })}</div>
+          <div class="tx-amount ${t.pending ? 'pending' : t.type}">${money(signed, { sign: true })}</div>
+          ${t.pending ? `<button type="button" class="icon-btn confirm-btn" data-action="confirm-tx" data-id="${esc(t.id)}" aria-label="Пришло">✓</button>` : ''}
           <button type="button" class="icon-btn" data-action="delete-tx" data-id="${esc(t.id)}" aria-label="Удалить">✕</button>
         </div>`;
     }
@@ -802,11 +1013,15 @@ function renderDelivery() {
   $('shift-list').innerHTML = list.map((s) => {
     const c = calcShift(s);
     const r = rateShift(c.perHour);
+    const linked = s.txId && state.tx.find((t) => t.id === s.txId);
+    const status = linked
+      ? (linked.pending ? pendingTag(linked) : '<span class="tag tag-paid">✓ выплачено</span>')
+      : '';
     return `
       <div class="tx-item clickable" data-action="open-shift" data-id="${esc(s.id)}">
         <div class="tx-icon">${r.emoji}</div>
         <div class="tx-main">
-          <div class="tx-cat">${esc(humanDate(s.date))} · ${esc(s.start)}–${esc(s.end)}</div>
+          <div class="tx-cat">${esc(humanDate(s.date))} · ${esc(s.start)}–${esc(s.end)}${status}</div>
           <div class="tx-note">${fmtDuration(c.minutes)} · ${num(s.km)} км · ${money(c.perHour)}/ч</div>
         </div>
         <div class="tx-amount ${c.net >= 0 ? 'income' : 'expense'}">${money(c.net, { sign: true })}</div>
@@ -880,6 +1095,7 @@ function addTx(data) {
     ts: Date.now(),
   };
   if (data.shiftId) t.shiftId = data.shiftId;
+  if (data.pending && t.type === 'income') t.pending = true;
   state.tx.push(t);
   Storage.save('tx');
   return t;
@@ -1012,7 +1228,8 @@ function onShiftSubmit(e) {
   const c = calcShift(shift);
   const net = round2(c.net);
 
-  // «Чистыми» → в общий доход (если смена ушла в минус — записываем как расход)
+  // «Чистыми» → в доходы со статусом «ожидает выплаты» (на баланс — после подтверждения в чт–пт).
+  // Если смена ушла в минус — сразу записываем как расход.
   if (net !== 0) {
     const t = addTx({
       type: net > 0 ? 'income' : 'expense',
@@ -1021,6 +1238,7 @@ function onShiftSubmit(e) {
       date,
       note: `Смена ${num(c.hours)} ч, пробег ${num(shift.km)} км`,
       shiftId: shift.id,
+      pending: net > 0,
     });
     shift.txId = t.id;
   }
@@ -1040,15 +1258,23 @@ function onShiftSubmit(e) {
   document.activeElement && document.activeElement.blur();
   renderAll();
   hapticNotify('success');
-  toast(net > 0 ? `Смена сохранена · ${money(net, { sign: true })} в доходах` : 'Смена сохранена');
+  const win = payoutWindow(date);
+  toast(net > 0
+    ? `Смена сохранена · ${money(net, { sign: true })} придёт ${fmtRange(win.from, win.to)}`
+    : 'Смена сохранена');
   requestAnimationFrame(() => $('shift-result').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 
 function openShift(id) {
   const s = state.shifts.find((x) => x.id === id);
   if (!s) return;
+  const linked = s.txId && state.tx.find((t) => t.id === s.txId);
+  const confirmBtn = linked && linked.pending
+    ? `<div class="verdict">⏳ Выплата ${money(linked.amount, { sign: true })} за неделю ${fmtRange(payoutWindow(s.date).weekFrom, payoutWindow(s.date).weekTo)} — ${payoutStatus(payoutWindow(s.date)).text}. Пока не на балансе.</div>
+       <button type="button" class="btn btn-primary btn-block" data-action="confirm-shift" data-id="${esc(linked.id)}">✓ Выплата пришла</button>`
+    : '';
   openSheet('Отчёт по смене', shiftReportHTML(s,
-    `<button type="button" class="btn btn-danger btn-block" data-action="delete-shift" data-id="${esc(s.id)}">Удалить смену</button>`));
+    `${confirmBtn}<button type="button" class="btn btn-danger btn-block" data-action="delete-shift" data-id="${esc(s.id)}">Удалить смену</button>`));
 }
 
 async function deleteShift(id) {
@@ -1157,7 +1383,7 @@ function exportCSV() {
     toast('Нет записей для экспорта');
     return;
   }
-  const rows = [['Дата', 'Тип', 'Категория', 'Сумма', 'Валюта', 'Комментарий'].join(';')];
+  const rows = [['Дата', 'Тип', 'Категория', 'Сумма', 'Валюта', 'Статус', 'Комментарий'].join(';')];
   for (const t of list) {
     const [y, m, d] = t.date.split('-');
     const signed = t.type === 'income' ? t.amount : -t.amount;
@@ -1167,6 +1393,7 @@ function exportCSV() {
       csvCell(t.cat, true),
       csvCell(signed.toFixed(2).replace('.', ',')),
       csvCell(cur()),
+      csvCell(t.pending ? 'Ожидает выплаты' : 'Проведено'),
       csvCell(t.note, true),
     ].join(';'));
   }
@@ -1348,6 +1575,19 @@ function onClick(e) {
       renderTxList();
       break;
     case 'delete-tx': deleteTx(id); break;
+    case 'confirm-tx':
+      confirmTx(id);
+      renderAll();
+      refreshPendingSheet();
+      break;
+    case 'confirm-week': confirmWeek(el.dataset.week); break;
+    case 'confirm-shift':
+      confirmTx(id);
+      closeSheet();
+      renderAll();
+      break;
+    case 'confirm-all': confirmAllPending(); break;
+    case 'open-pending': openPendingSheet(); break;
     case 'export-csv': exportCSV(); break;
     case 'open-shift': openShift(id); break;
     case 'delete-shift': deleteShift(id); break;

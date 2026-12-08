@@ -25,6 +25,7 @@
         <div class="stat stat-wide">
           <div class="stat-label">Общий баланс</div>
           <div class="stat-value" id="st-balance">0,00</div>
+          <div class="stat-pending" id="st-pending" hidden></div>
         </div>
         <div class="stat">
           <div class="stat-label">Доходы · <span class="js-month"></span></div>
@@ -35,6 +36,9 @@
           <div class="stat-value amount-expense" id="st-expense">0,00</div>
         </div>
       </div>
+
+      <!-- Ожидающие выплаты с доставки -->
+      <div id="pending-card"></div>
 
       <!-- Быстрый ввод -->
       <div class="card">
